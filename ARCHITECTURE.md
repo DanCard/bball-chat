@@ -228,4 +228,4 @@ The active view mode can be switched easily via three methods:
 1. **Daemon Management**:
    * Run `bball-poller` via a Systemd user service + timer (`~/.config/systemd/user/bball-poller.{service,timer}`) every 90 seconds.
 2. **Panel Registration**:
-   * Add a `genmon` item via XFCE panel properties pointing to `/home/dcar/projects/bball-chat/bin/bball-genmon`.
+   * Add a `genmon` item via XFCE panel properties pointing to `/home/dcar/projects/ball-chat/bin/bball-genmon`.

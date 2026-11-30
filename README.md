@@ -40,9 +40,9 @@ Designed specifically for both vertical and horizontal XFCE panels using `xfce4-
 2. **Configure Generic Monitor**:
    * Right-click the newly added Generic Monitor item $\rightarrow$ **Properties**.
    * Set **Command** to one of:
-     * **Combined**: `/home/dcar/projects/bball-chat/bin/bball-genmon`
-     * **Moffett Only** (Orange): `/home/dcar/projects/bball-chat/bin/bball-genmon moffett`
-     * **MTV Only** (Bright Blue): `/home/dcar/projects/bball-chat/bin/bball-genmon mtv`
+     * **Combined**: `/home/dcar/projects/ball-chat/bin/bball-genmon`
+     * **Moffett Only** (Orange): `/home/dcar/projects/ball-chat/bin/bball-genmon moffett`
+     * **MTV Only** (Bright Blue): `/home/dcar/projects/ball-chat/bin/bball-genmon mtv`
    * Set **Period (s)** to: `15` (or `30`)
    * Uncheck **Label** (or leave empty).
 

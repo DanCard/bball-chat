@@ -5,8 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/home/dcar/projects/bball-chat/bin/bball-poller --once
-WorkingDirectory=/home/dcar/projects/bball-chat
+ExecStart=/home/dcar/projects/ball-chat/bin/bball-poller --once
+WorkingDirectory=/home/dcar/projects/ball-chat
 StandardOutput=journal
 StandardError=journal
 Restart=no
