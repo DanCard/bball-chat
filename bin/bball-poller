@@ -3,74 +3,62 @@
 import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');
 
-import { getConfig, saveStatus } from '../lib/config.js';
+import { getConfig, getStatus, saveStatus } from '../lib/config.js';
 import { getActiveGameCall } from '../lib/chat.js';
 import { isAuthError } from '../lib/auth.js';
+import { createLogger, formatErrorDetails } from '../lib/logger.js';
+import { runPoll, DEFAULT_RETRY_DELAYS_MS } from '../lib/poller.js';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RENDER_SCRIPT = path.join(__dirname, '..', 'lib', 'render_image.py');
+const logger = createLogger('poller');
 
-async function pollOnce() {
+function runRenderer() {
+  const out = execFileSync(RENDER_SCRIPT, [], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const trimmed = (out || '').trim();
+  if (trimmed) {
+    logger.info(`renderer output: ${trimmed}`);
+  }
+}
+
+async function pollOnce({ noRetry = false } = {}) {
   const config = getConfig();
-  const spaces = config.spaces || [];
+  const previousStatus = getStatus();
+  const retryDelaysMs = noRetry ? [] : DEFAULT_RETRY_DELAYS_MS;
 
-  const status = {
-    updated_at: new Date().toISOString(),
-    spaces: {}
-  };
-
-  for (const s of spaces) {
-    try {
-      const call = await getActiveGameCall(s.id);
-      status.spaces[s.key] = {
-        id: s.id,
-        name: s.name,
-        short_name: s.short_name,
-        url: s.url,
-        active_call: call
-      };
-    } catch (err) {
-      console.error(`[bball-poller] Error polling ${s.name} (${s.id}):`, err.message);
-      status.spaces[s.key] = {
-        id: s.id,
-        name: s.name,
-        short_name: s.short_name,
-        url: s.url,
-        error: err.message,
-        auth_error: isAuthError(err),
-        active_call: null
-      };
-    }
-  }
-
-  saveStatus(status);
-  try {
-    execFileSync(RENDER_SCRIPT, [], { stdio: 'ignore' });
-  } catch (renderErr) {
-    console.error('[bball-poller] Warning: image render failed:', renderErr.message);
-  }
-  console.log(`[${new Date().toLocaleTimeString()}] Status updated successfully.`);
+  const { status } = await runPoll({
+    config,
+    previousStatus,
+    fetchSpaceCall: getActiveGameCall,
+    checkAuthError: isAuthError,
+    saveStatusFn: saveStatus,
+    renderFn: runRenderer,
+    logger,
+    retryDelaysMs
+  });
   return status;
 }
 
 async function main() {
   const isOnce = process.argv.includes('--once');
+  const noRetry = process.argv.includes('--no-retry');
 
   if (isOnce) {
-    await pollOnce();
+    await pollOnce({ noRetry });
     process.exit(0);
   }
 
   // Loop mode (daemon)
-  console.log('[bball-poller] Starting background poll loop...');
+  logger.info('Starting background poll loop...');
   while (true) {
     try {
-      await pollOnce();
+      await pollOnce({ noRetry });
     } catch (err) {
-      console.error('[bball-poller] Loop iteration error:', err);
+      const details = formatErrorDetails(err);
+      logger.error(`Loop iteration error: ${details.summary}`);
     }
     const config = getConfig();
     const intervalSec = Math.max(30, config.poll_interval || 90);
@@ -79,6 +67,7 @@ async function main() {
 }
 
 main().catch(err => {
-  console.error('[bball-poller] Fatal:', err);
+  const details = formatErrorDetails(err);
+  logger.error(`Fatal: ${details.summary}`);
   process.exit(1);
 });

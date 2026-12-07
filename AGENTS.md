@@ -38,6 +38,7 @@ bin/bball all                 # Switch to combined view (MTV top, Moffett bottom
 bin/bball mtv                 # Switch to MTV-only view
 bin/bball moffett             # Switch to Moffett-only view
 bin/bball poll                # Trigger an immediate background poll
+bin/bball logs [N]            # Show last N lines of ~/.cache/bball-chat/bball.log
 ```
 
 ### Direct Poller & Renderer
@@ -109,6 +110,7 @@ Inspect `/tmp/panel_crop.png` to verify alignment, font size, margins, and color
 
 * User configuration: `~/.config/bball-chat/config.json`
 * Status cache: `~/.cache/bball-chat/status.json`
+* Diagnostic log: `~/.cache/bball-chat/bball.log` (auto-rotates at 512 KB to `bball.log.1`; records poller attempts, sleep/resume gaps, `err.cause` codes, retries, cache preservation, renderer outcomes, and genmon errors)
 * Pre-rendered widget images:
   * Combined / Active: `~/.cache/bball-chat/widget.png`
   * MTV dedicated: `~/.cache/bball-chat/widget_mtv.png`

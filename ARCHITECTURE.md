@@ -217,9 +217,15 @@ The active view mode can be switched easily via three methods:
 | :--- | :--- | :--- |
 | **No active game calls** | No message in the past 7 days passes `isTrackedGameCall()` | Display `🏀 --` with tooltip indicating no current calls |
 | **Game is over** | Current time is past the call's `expires_at` (2h after the game ends) | Panel shows a ball icon (or `-` in the stacked view); CLI and tooltip show "No active game call" |
-| **Network / API failure** | API request errors or timeouts | Keep last cached data for up to 2 hours; dim text color (`#888888`) if cache is stale |
-| **Expired OAuth token** | HTTP 401 Unauthorized | Poller triggers token refresh; preserves existing cache during retry |
-| **System sleep / resume** | System wakes up | Poller immediately triggers a refresh cycle upon network reconnect |
+| **Network / API failure** | API request errors or timeouts (15s fetch timeout; retried at 3s, 6s, 12s) | Preserves cached `active_call` and last successful `updated_at`, marks space `stale: true` with error details in tooltip/CLI, and dims panel text to `#888888` if cached data is > 30 minutes old. Corrupt/missing `status.json` preserves existing PNGs. |
+| **Expired OAuth token** | HTTP 401 Unauthorized | Poller triggers token refresh; flags `auth_error` (red `L`) without retrying, while preserving cached call metadata |
+| **System sleep / resume** | Long gap since `last_attempt_at` (> 3 min) logged as `possible sleep/resume` | Preserves cached counts if network is not up yet and retries at 3s / 6s / 12s so counts refresh within seconds of reconnect |
+
+### 5.1 Diagnostic Logging
+* **Log file**: `~/.cache/bball-chat/bball.log` (auto-rotates to `bball.log.1` at 512 KB), inspectable via `bball logs [N]` or `journalctl --user -u bball-poller.service`.
+* **Poller** (`lib/poller.js`, `lib/logger.js`): Logs poll start with cache age and sleep/resume gap detection, per-space durations/counts or full error causes (`EAI_AGAIN`, `ENOTFOUND`, `ENETUNREACH`, timeouts), retry attempts, cache preservation decisions, and final run outcome.
+* **Renderer** (`lib/render_image.py`): Logs rendered mode/counts/stale-dim flags and any `status.json` read or `gdbus` refresh failures.
+* **Presenter** (`bin/bball-genmon`): Zero disk writes on normal runs; logs warnings/errors only when cache/images are missing or rendering fails.
 
 ---
 

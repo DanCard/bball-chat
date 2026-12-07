@@ -1,15 +1,39 @@
 #!/usr/bin/env node
 
-import { getConfig, getStatus } from '../lib/config.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { getConfig, getStatus, STATUS_FILE } from '../lib/config.js';
 import { formatGenmonXml } from '../lib/format.js';
+import { createLogger, formatErrorDetails } from '../lib/logger.js';
+
+// Never echo to stdout/stderr — XFCE genmon parses stdout as XML.
+const logger = createLogger('genmon', { echo: false });
 
 try {
   const config = getConfig();
   const status = getStatus();
   const targetSite = (process.argv[2] || '').toLowerCase();
+
+  if (!status || !status.spaces) {
+    logger.warn(`missing or invalid status cache at ${STATUS_FILE} (target=${targetSite || 'all'})`);
+  } else if ((config.orientation || 'upright') === 'upright') {
+    const imgName = targetSite === 'mtv'
+      ? 'widget_mtv.png'
+      : (targetSite === 'moffett' || targetSite === 'mp')
+        ? 'widget_moffett.png'
+        : 'widget.png';
+    const imgPath = path.join(os.homedir(), '.cache', 'bball-chat', imgName);
+    if (!fs.existsSync(imgPath)) {
+      logger.warn(`missing rendered image ${imgPath}; falling back to text XML`);
+    }
+  }
+
   const xml = formatGenmonXml(status, config, targetSite);
   console.log(xml);
 } catch (err) {
+  const details = formatErrorDetails(err);
+  logger.error(`genmon failed: ${details.summary}`);
   console.log("<txt><span foreground='#FF5555'>🏀 ERR</span></txt>");
   console.log(`<tool>bball-genmon error: ${err.message}</tool>`);
 }

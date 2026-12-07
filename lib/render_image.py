@@ -15,6 +15,8 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 OUTPUT_MAIN = os.path.join(CACHE_DIR, "widget.png")
 OUTPUT_MTV = os.path.join(CACHE_DIR, "widget_mtv.png")
 OUTPUT_MOFFETT = os.path.join(CACHE_DIR, "widget_moffett.png")
+LOG_FILE = os.path.join(CACHE_DIR, "bball.log")
+MAX_LOG_BYTES = 512 * 1024
 
 DEFAULT_FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 FONT_PATH = DEFAULT_FONT_PATH
@@ -22,7 +24,23 @@ FONT_PATH = DEFAULT_FONT_PATH
 # Distinguishable colors
 COLOR_MTV = "#00D2FF"      # Vibrant bright cyan/blue
 COLOR_MOFFETT = "#FFA500"  # Warm amber/orange
+COLOR_STALE = "#888888"    # Dimmed grey when cached data is stale (> 30 min old)
 COLOR_AUTH_ERROR = "#FF3030"  # Red "L": Google login is broken
+STALE_DIM_SECONDS = 30 * 60
+
+
+def log_event(level, message, log_file=None):
+    """Append a structured log line to ~/.cache/bball-chat/bball.log."""
+    target = log_file or LOG_FILE
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        if os.path.exists(target) and os.path.getsize(target) >= MAX_LOG_BYTES:
+            os.replace(target, f"{target}.1")
+        ts = datetime.now().astimezone().isoformat(timespec="milliseconds")
+        with open(target, "a", encoding="utf-8") as f:
+            f.write(f"{ts} [{level}] [render] {message}\n")
+    except Exception:
+        pass
 
 def get_font_path(config=None):
     if config:
@@ -125,7 +143,7 @@ def refresh_panel():
         pass
 
     try:
-        subprocess.run(
+        res = subprocess.run(
             [
                 "gdbus", "call", "--session", "--dest", "org.xfce.Panel",
                 "--object-path", "/org/xfce/Panel",
@@ -133,11 +151,14 @@ def refresh_panel():
                 f"genmon-{plugin_id}", "refresh", "<true>"
             ],
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
             timeout=1
         )
-    except Exception:
-        pass
+        if res.returncode != 0:
+            log_event("WARN", f"gdbus refresh genmon-{plugin_id} failed rc={res.returncode} err={res.stderr.strip()}")
+    except Exception as exc:
+        log_event("WARN", f"gdbus refresh genmon-{plugin_id} raised: {exc}")
 
 def make_basketball(panel_w=32, panel_h=34):
     noto_font_path = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"
@@ -242,6 +263,25 @@ def has_auth_error(status):
     spaces = (status or {}).get("spaces") or {}
     return any(isinstance(s, dict) and s.get("auth_error") for s in spaces.values())
 
+def is_space_stale_dim(space, status, now=None):
+    """True if a space is serving cached data from a failed poll older than STALE_DIM_SECONDS."""
+    if not isinstance(space, dict):
+        return False
+    if not (space.get("stale") or (space.get("error") and not space.get("auth_error"))):
+        return False
+    ts_str = space.get("last_success_at") or (status or {}).get("updated_at")
+    if not ts_str:
+        return True
+    try:
+        last_ok = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return True
+    if now is None:
+        now = datetime.now().astimezone()
+    elif now.tzinfo is None:
+        now = now.astimezone()
+    return (now - last_ok).total_seconds() > STALE_DIM_SECONDS
+
 def render():
     os.makedirs(CACHE_DIR, exist_ok=True)
     
@@ -250,26 +290,41 @@ def render():
         try:
             with open(CONFIG_FILE) as f:
                 config = json.load(f)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_event("WARN", f"failed to read config {CONFIG_FILE}: {exc}")
 
-    status = {}
-    if os.path.exists(STATUS_FILE):
-        try:
-            with open(STATUS_FILE) as f:
-                status = json.load(f)
-        except Exception:
-            pass
+    if not os.path.exists(STATUS_FILE):
+        log_event("WARN", f"status file missing at {STATUS_FILE}; skipping render to preserve any existing images")
+        return
 
+    try:
+        with open(STATUS_FILE) as f:
+            status = json.load(f)
+    except Exception as exc:
+        log_event("ERROR", f"failed to parse {STATUS_FILE}: {exc}; preserving existing images")
+        return
+
+    if not isinstance(status, dict) or not isinstance(status.get("spaces"), dict):
+        log_event("ERROR", f"invalid status schema in {STATUS_FILE}; preserving existing images")
+        return
+
+    now = datetime.now().astimezone()
     spaces = status.get("spaces", {})
-    mtv_call = spaces.get("mtv", {}).get("active_call") or {}
-    moffett_call = spaces.get("moffett", {}).get("active_call") or {}
+    mtv_space = spaces.get("mtv", {})
+    moffett_space = spaces.get("moffett", {})
+    mtv_call = mtv_space.get("active_call") or {}
+    moffett_call = moffett_space.get("active_call") or {}
 
     mtv_count = str(mtv_call.get("basketball_count", "-"))
     moffett_count = str(moffett_call.get("basketball_count", "-"))
 
-    mtv_past = is_game_expired(mtv_call)
-    moffett_past = is_game_expired(moffett_call)
+    mtv_past = is_game_expired(mtv_call, now)
+    moffett_past = is_game_expired(moffett_call, now)
+
+    mtv_dim = is_space_stale_dim(mtv_space, status, now)
+    moffett_dim = is_space_stale_dim(moffett_space, status, now)
+    mtv_color = COLOR_STALE if mtv_dim else COLOR_MTV
+    moffett_color = COLOR_STALE if moffett_dim else COLOR_MOFFETT
 
     fpath = get_font_path(config)
 
@@ -279,6 +334,7 @@ def render():
         img_login = draw_single_num("L", COLOR_AUTH_ERROR, font_path=fpath)
         for out in (OUTPUT_MAIN, OUTPUT_MTV, OUTPUT_MOFFETT):
             save_atomic(img_login, out)
+        log_event("WARN", "rendered auth_error=True (red L) -> widget.png")
         if "--no-refresh" not in sys.argv:
             refresh_panel()
         return
@@ -290,43 +346,58 @@ def render():
     if mtv_past:
         save_atomic(img_ball, OUTPUT_MTV)
     else:
-        img_mtv = draw_single_num(mtv_count, COLOR_MTV, font_path=fpath)
+        img_mtv = draw_single_num(mtv_count, mtv_color, font_path=fpath)
         save_atomic(img_mtv, OUTPUT_MTV)
 
     # Always generate dedicated Moffett image (or ball if expired)
     if moffett_past:
         save_atomic(img_ball, OUTPUT_MOFFETT)
     else:
-        img_moffett = draw_single_num(moffett_count, COLOR_MOFFETT, font_path=fpath)
+        img_moffett = draw_single_num(moffett_count, moffett_color, font_path=fpath)
         save_atomic(img_moffett, OUTPUT_MOFFETT)
 
     # Generate the main widget image based on active mode
     mode = config.get("mode", "all")
-    if len(sys.argv) > 1 and sys.argv[1]:
-        mode = sys.argv[1].lower()
+    pos_args = [a for a in sys.argv[1:] if a and not a.startswith("-")]
+    if pos_args:
+        mode = pos_args[0].lower()
 
     if mode == "moffett":
         if moffett_past:
             save_atomic(img_ball, OUTPUT_MAIN)
+            main_kind = "idle_ball"
         else:
             save_atomic(img_moffett, OUTPUT_MAIN)
+            main_kind = f"single({moffett_count})"
     elif mode == "mtv":
         if mtv_past:
             save_atomic(img_ball, OUTPUT_MAIN)
+            main_kind = "idle_ball"
         else:
             save_atomic(img_mtv, OUTPUT_MAIN)
+            main_kind = f"single({mtv_count})"
     else:  # "all"
         if mtv_past and moffett_past:
             save_atomic(img_ball, OUTPUT_MAIN)
+            main_kind = "idle_ball"
         elif mtv_past and not moffett_past:
-            img_stacked = draw_stacked("-", COLOR_MTV, moffett_count, COLOR_MOFFETT, font_path=fpath)
+            img_stacked = draw_stacked("-", mtv_color, moffett_count, moffett_color, font_path=fpath)
             save_atomic(img_stacked, OUTPUT_MAIN)
+            main_kind = f"stacked(-/{moffett_count})"
         elif not mtv_past and moffett_past:
-            img_stacked = draw_stacked(mtv_count, COLOR_MTV, "-", COLOR_MOFFETT, font_path=fpath)
+            img_stacked = draw_stacked(mtv_count, mtv_color, "-", moffett_color, font_path=fpath)
             save_atomic(img_stacked, OUTPUT_MAIN)
+            main_kind = f"stacked({mtv_count}/-)"
         else:
-            img_stacked = draw_stacked(mtv_count, COLOR_MTV, moffett_count, COLOR_MOFFETT, font_path=fpath)
+            img_stacked = draw_stacked(mtv_count, mtv_color, moffett_count, moffett_color, font_path=fpath)
             save_atomic(img_stacked, OUTPUT_MAIN)
+            main_kind = f"stacked({mtv_count}/{moffett_count})"
+
+    log_event(
+        "INFO",
+        f"rendered mode={mode} main={main_kind} mtv={mtv_count}(expired={mtv_past},stale={bool(mtv_space.get('stale'))},dim={mtv_dim}) "
+        f"moffett={moffett_count}(expired={moffett_past},stale={bool(moffett_space.get('stale'))},dim={moffett_dim})"
+    )
 
     if "--no-refresh" not in sys.argv:
         refresh_panel()

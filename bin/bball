@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 
+import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getConfig, saveConfig, getStatus } from '../lib/config.js';
 import { isGameExpired } from '../lib/game_time.js';
+import { DEFAULT_LOG_FILE } from '../lib/logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const POLLER_BIN = path.join(__dirname, 'bball-poller');
@@ -27,6 +29,7 @@ Commands:
   mtv           Set display to show only Lunch bball MTV
   toggle        Cycle view mode: all -> moffett -> mtv -> all
   poll          Trigger an immediate background poll of Google Chat
+  logs [N]      Show the last N lines of the widget log (default: 40)
   open [site]   Open the Google Chat space in browser (mtv or moffett)
   help          Show this help message
 `;
@@ -47,6 +50,13 @@ function showStatus() {
   if (Object.values(status.spaces).some(s => s && s.auth_error)) {
     console.log('⚠ GOOGLE LOGIN ERROR: the poller cannot read Google Chat; counts below are not live.');
     console.log('  Log in again via the google-workspace MCP in Claude Code, then run `bball poll`.\n');
+  } else {
+    const failed = Object.values(status.spaces).filter(s => s && s.error && !s.auth_error);
+    if (failed.length > 0) {
+      const uniqueErrors = [...new Set(failed.map(s => s.error))];
+      console.log(`⚠ OFFLINE / POLL FAILED: showing cached data (${uniqueErrors.join('; ')}).`);
+      console.log('  Run `bball logs` for details.\n');
+    }
   }
 
   const now = new Date();
@@ -91,6 +101,9 @@ function showStatus() {
   }
 
   console.log(`\nLast Updated: ${status.updated_at ? new Date(status.updated_at).toLocaleString() : 'Never'}`);
+  if (status.last_attempt_at && status.last_attempt_at !== status.updated_at) {
+    console.log(`Last Attempt: ${new Date(status.last_attempt_at).toLocaleString()}`);
+  }
   const mtvText = mtv ? mtv.basketball_count : '-';
   const mpText = mp ? mp.basketball_count : '-';
   console.log(`Current Panel Text: MTV 1st, Moffett 2nd -> "🏀 ${mtvText} ${mpText}"`);
@@ -181,6 +194,17 @@ function triggerPoll() {
   }
 }
 
+function showLogs(countArg) {
+  const count = Math.max(1, parseInt(countArg || '40', 10) || 40);
+  if (!fs.existsSync(DEFAULT_LOG_FILE)) {
+    console.log(`No log file yet at ${DEFAULT_LOG_FILE}.`);
+    console.log('You can also check: journalctl --user -u bball-poller.service -n 50');
+    return;
+  }
+  const lines = fs.readFileSync(DEFAULT_LOG_FILE, 'utf8').trimEnd().split('\n');
+  console.log(lines.slice(-count).join('\n'));
+}
+
 function openChat(site) {
   const config = getConfig();
   const spaces = config.spaces || [];
@@ -226,6 +250,10 @@ switch (cmd) {
   case 'fetch':
   case 'refresh':
     triggerPoll();
+    break;
+  case 'logs':
+  case 'log':
+    showLogs(args[1]);
     break;
   case 'open':
     openChat(args[1]);
