@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 
 import fs from 'node:fs';
+import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getConfig, saveConfig, getStatus } from '../lib/config.js';
+import { formatModeNotification } from '../lib/format.js';
 import { isGameExpired } from '../lib/game_time.js';
 import { DEFAULT_LOG_FILE } from '../lib/logger.js';
 
@@ -175,6 +177,26 @@ function setMode(newMode) {
   console.log(`Display mode switched to: ${newMode}`);
 }
 
+function notifyModeChange(mode) {
+  if (process.env.BBALL_NO_NOTIFY === '1' || !process.env.DISPLAY) return;
+  try {
+    const status = getStatus();
+    const { title, body } = formatModeNotification(mode, status);
+    const args = [
+      '-a', 'Pickup Basketball',
+      '-t', '3500',
+      '-e',
+      '-h', 'string:x-canonical-private-synchronous:bball-chat-mode'
+    ];
+    const iconPath = path.join(os.homedir(), '.cache', 'bball-chat', 'widget.png');
+    if (fs.existsSync(iconPath)) {
+      args.push('-i', iconPath);
+    }
+    args.push(title, body);
+    execFileSync('notify-send', args, { stdio: 'ignore', timeout: 1000 });
+  } catch {}
+}
+
 function cycleMode() {
   const config = getConfig();
   const modes = ['all', 'moffett', 'mtv'];
@@ -182,6 +204,7 @@ function cycleMode() {
   const nextMode = modes[(currentIndex + 1) % modes.length];
   saveConfig({ mode: nextMode });
   updateRender();
+  notifyModeChange(nextMode);
   console.log(`Cycled mode to: ${nextMode}`);
 }
 
